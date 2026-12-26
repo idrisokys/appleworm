@@ -1,0 +1,63 @@
+name: Build
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write         # Release oluşturmak için
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # "Full Changelog" için önceki etiketler gerekir
+
+      - name: Derle
+        run: bash build.sh
+
+      - name: Test
+        run: bash test.sh
+
+      - name: Zip'le
+        run: |
+          cd build
+          ditto -c -k --keepParent "elmakurdu.app" elmakurdu-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elmakurdu-macOS
+          path: build/elmakurdu-macOS.zip
+          if-no-files-found: error
+
+      # Release başlığı = commit konusu; açıklamada GitHub'ın "What's Changed" + "Full Changelog" kısmı
+      # Release istemeyen commit'in mesajına [skip release] yazılır.
+      - name: Sürüm etiketini hazırla
+        id: ver
+        if: github.event_name == 'push' && !contains(github.event.head_commit.message, '[skip release]')
+        run: |
+          source version.env
+          echo "tag=v${MARKETING_VERSION}.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
+
+      - name: Commit konusunu al
+        id: msg
+        run: echo "subject=$(git log -1 --pretty=%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Release yayınla
+        if: steps.ver.outputs.tag != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.ver.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          name: ${{ steps.msg.outputs.subject }}
+          generate_release_notes: true
+          make_latest: true
+          files: build/elmakurdu-macOS.zip
